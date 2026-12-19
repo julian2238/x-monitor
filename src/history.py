@@ -8,9 +8,13 @@ import requests
 from dotenv import load_dotenv
 from supabase import create_client, Client
 
+if __package__:
+    from .x_api import x_endpoint
+else:
+    from x_api import x_endpoint
+
 load_dotenv()
 
-TWITTER_API_KEY = os.getenv("TWITTER_API_KEY")
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
@@ -118,8 +122,7 @@ def run_time_sliced_backfill(start_timestamp: int, end_timestamp: int) -> int:
     """
     Extrae tuits deslizando el until_time basado en el tuit más antiguo recibido.
     """
-    url = "https://api.twitterapi.io/twitter/tweet/advanced_search"
-    headers = {"x-api-key": TWITTER_API_KEY}
+    url, headers = x_endpoint("/twitter/tweet/advanced_search")
     
     current_until = end_timestamp
     total_saved_in_window = 0
@@ -144,12 +147,12 @@ def run_time_sliced_backfill(start_timestamp: int, end_timestamp: int) -> int:
         for attempt in range(1, max_retries + 1):
             try:
                 wait_for_request_slot()
-                response = requests.get(url, headers=headers, params=params, timeout=20)
+                response = requests.get(url, headers=headers, params=params, allow_redirects=False, timeout=20)
 
-                if response.status_code in (402, 403):
+                if response.status_code in (401, 402, 403, 410) or response.is_redirect:
                     last_error = (
                         f"HTTP {response.status_code}: "
-                        "créditos agotados o error de autenticación"
+                        "revisá el proveedor, los créditos y la clave"
                     )
                     print(f"🛑 [{last_error}]")
                     log_failed_window(start_timestamp, current_until, last_error)

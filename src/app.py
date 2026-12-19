@@ -7,9 +7,13 @@ import requests
 from dotenv import load_dotenv
 from supabase import create_client, Client
 
+if __package__:
+    from .x_api import x_endpoint
+else:
+    from x_api import x_endpoint
+
 load_dotenv()
 
-TWITTER_API_KEY = os.getenv("TWITTER_API_KEY")
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
@@ -50,12 +54,12 @@ def get_tweet_type(tweet: dict) -> str:
 
 
 def fetch_tweets_from_api(username: str, since_id: str | None = None) -> list:
-    """Obtiene los tweets desde TwitterAPI.io con manejo robusto de reintentos."""
-    url = "https://api.twitterapi.io/twitter/user/last_tweets"
-    headers = {"X-API-Key": TWITTER_API_KEY}
+    """Obtiene los tweets del proveedor configurado con manejo robusto de reintentos."""
+    url, headers = x_endpoint("/twitter/user/last_tweets")
 
     new_tweets = []
     cursor = None
+    seen_cursors = set()
     since_id_int = int(since_id) if since_id else None
 
     while True:
@@ -72,11 +76,11 @@ def fetch_tweets_from_api(username: str, since_id: str | None = None) -> list:
 
         for attempt in range(1, max_retries + 1):
             try:
-                response = requests.get(url, headers=headers, params=params, timeout=15)
+                response = requests.get(url, headers=headers, params=params, allow_redirects=False, timeout=15)
                 
                 # Si agotaste créditos diarios o el token falló
-                if response.status_code in (402, 403):
-                    print(f"🛑 [HTTP {response.status_code}] Créditos agotados o token inválido.")
+                if response.status_code in (401, 402, 403, 410) or response.is_redirect:
+                    print(f"🛑 [HTTP {response.status_code}] Revisá el proveedor, los créditos y la clave.")
                     return new_tweets  # Retorna lo recolectado hasta ahora
 
                 # Exceso de peticiones (Rate limit)
@@ -103,7 +107,12 @@ def fetch_tweets_from_api(username: str, since_id: str | None = None) -> list:
             break
 
         raw_tweets = data.get("data", {}).get("tweets", [])
-        cursor = data.get("data", {}).get("next_cursor", None)
+        # La API compatible devuelve el cursor en la raíz y los tuits dentro de data.
+        cursor = data.get("next_cursor") or data.get("data", {}).get("next_cursor")
+        if data.get("has_next_page") is False or cursor in seen_cursors:
+            cursor = None
+        elif cursor:
+            seen_cursors.add(cursor)
 
         if not raw_tweets:
             break
